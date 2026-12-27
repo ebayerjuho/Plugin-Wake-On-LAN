@@ -12,6 +12,56 @@
           "type": "refHost",
           "notNull": true
         },
+        "provider": {
+          "type": "varchar",
+          "length": 12,
+          "notNull": true,
+          "defaultValue": "host"
+        },
+        "providerProject": {
+          "type": "varchar",
+          "length": 255,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerZone": {
+          "type": "varchar",
+          "length": 120,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerInstance": {
+          "type": "varchar",
+          "length": 120,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerDeviceId": {
+          "type": "varchar",
+          "length": 255,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerEmail": {
+          "type": "varchar",
+          "length": 255,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerChannel": {
+          "type": "integer",
+          "notNull": true,
+          "defaultValue": 0
+        },
+        "providerApiUrl": {
+          "type": "varchar",
+          "length": 255,
+          "notNull": true,
+          "defaultValue": ""
+        },
+        "providerCredentialsSealed": {
+          "type": "text"
+        },
         "lanIp": {
           "type": "varchar",
           "length": 64,

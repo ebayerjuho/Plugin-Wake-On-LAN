@@ -38,6 +38,8 @@ Read the [docs](https://docs.termix.site/plugins/wake-on-lan) to set it up and u
 - Wake a host from an automation
 - Power on and shut down through a BMC from the Out-of-band plugin
 - Power state as a status tile
+- Start and stop Google Cloud Compute Engine VMs
+- Control Meross smart plugs through the Meross cloud
 
 <br />
 

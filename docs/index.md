@@ -2,13 +2,19 @@ Wake-on-LAN is a power dashboard for your machines. The Power tab lists every ma
 
 ## Add a machine
 
-Open Power from the rail. There are three ways to add a machine.
+Open Power from the rail. Add a normal SSH/Wake-on-LAN host, a Google Cloud VM, or a Meross smart plug.
 
 - Host editor: Turn on Power for a host and fill in its MAC address.
 - Add: Pick an existing host, or make a new one with SSH off. New ones go in a `Power` folder.
+- Google Cloud VM: enter the project, zone, instance name, and service-account JSON key.
+- Meross smart plug: enter the account, exact device name or UUID, and outlet channel.
 - Scan: See [Find machines with a scan](#find-machines-with-a-scan).
 
-The machine needs Wake-on-LAN turned on in its BIOS or UEFI, and often in its network card settings too. Use the MAC of the wired port that is set to wake.
+Cloud credentials are encrypted by Termix before they are saved. Google Cloud uses a signed service-account token and the Compute Engine API; prefer a custom role with only `compute.instances.get`, `compute.instances.start`, and `compute.instances.stop`, scoped to the target VM. Meross control runs `python3` on the Termix server and requires the `meross-iot` Python package there (`pip install meross-iot`). Its token is cached encrypted after the first login to avoid logging in for every status check. Both integrations require outbound network access.
+
+Meross support uses the account password and does not currently support accounts that require an MFA challenge. Do not use a Meross plug to cut power to a machine before it has shut down cleanly.
+
+For a Wake-on-LAN host, enable Wake-on-LAN in its BIOS or UEFI, and often in its network card settings too. Use the MAC of the wired port that is set to wake.
 
 Hosts that had a MAC address before this version are on the Power tab already.
 

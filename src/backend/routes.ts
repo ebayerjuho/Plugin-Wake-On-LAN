@@ -33,6 +33,7 @@ import {
   type KnownHost,
 } from "./scan.js";
 import type { StatusTracker } from "./status.js";
+import { isMerossApiUrl, validateServiceAccount } from "./providers.js";
 
 const SCAN_TIMEOUT_MS = 120_000;
 const NEW_HOST_FOLDER = "Power";
@@ -103,7 +104,12 @@ export function registerWakeOnLanRoutes(
     return {
       hostId: host.id,
       name: host.name || host.ip,
-      address: row?.lanIp || host.ip,
+      address:
+        row?.provider === "gcp"
+          ? `${row.providerProject}/${row.providerZone}/${row.providerInstance}`
+          : row?.provider === "meross"
+            ? row.providerDeviceId
+            : row?.lanIp || host.ip,
       folder: host.folder ?? null,
       macAddress: mac,
       description: row?.description ?? "",
@@ -115,11 +121,19 @@ export function registerWakeOnLanRoutes(
       lastSeenAt: view.lastSeenAt,
       wakeConfirm: row?.wakeConfirm ?? false,
       shutdownConfirm: row?.shutdownConfirm ?? true,
-      canWake: row?.wakeMode === "custom" || isValidMac(mac.trim()),
+      canWake:
+        row?.wakeMode === "custom" ||
+        row?.provider === "gcp" ||
+        row?.provider === "meross" ||
+        isValidMac(mac.trim()),
       canShutdown:
-        (row?.shutdownMode ?? "none") !== "none" || row?.useBmc === true,
+        (row?.shutdownMode ?? "none") !== "none" ||
+        row?.useBmc === true ||
+        row?.provider === "gcp" ||
+        row?.provider === "meross",
       canSleep: row?.solEnabled ?? false,
       canEdit: await allowed("edit", host.id),
+      provider: (row?.provider ?? "host") as DeviceSummary["provider"],
     };
   }
 
@@ -216,6 +230,7 @@ export function registerWakeOnLanRoutes(
       secrets: {
         hasSecureOn: row.secureOnSealed !== null,
         hasSolPassword: row.solPasswordSealed !== null,
+        hasProviderCredentials: row.providerCredentialsSealed !== null,
       },
     };
     res.json(detail);
@@ -304,6 +319,21 @@ export function registerWakeOnLanRoutes(
     if (!(await allowed("edit", host.id))) {
       return res.status(403).json({ error: "You can't edit this host" });
     }
+    const row = await store.read(host.id);
+    if (row.provider === "gcp" || row.provider === "meross") {
+      await store.save(host.id, {
+        provider: "host",
+        providerProject: "",
+        providerZone: "",
+        providerInstance: "",
+        providerDeviceId: "",
+        providerEmail: "",
+        providerChannel: 0,
+        providerApiUrl: "",
+        providerCredentialsSealed: null,
+      });
+      status.forget(host.id);
+    }
     await ctx.settings.setHost(host.id, "enablePower", false);
     res.status(204).end();
   });
@@ -324,27 +354,122 @@ export function registerWakeOnLanRoutes(
    *         description: Not allowed to add hosts, or to use that relay
    */
   router.post("/devices", async (req: Request, res: Response) => {
-    const { name, ip, mac, relayId } = (req.body ?? {}) as {
+    const {
+      name,
+      ip,
+      mac,
+      relayId,
+      provider = "host",
+      providerProject = "",
+      providerZone = "",
+      providerInstance = "",
+      providerDeviceId = "",
+      providerEmail = "",
+      providerChannel = 0,
+      providerApiUrl = "",
+      providerCredentials = "",
+    } = (req.body ?? {}) as {
       name?: string;
       ip?: string;
       mac?: string;
       relayId?: number | null;
+      provider?: "host" | "gcp" | "meross";
+      providerProject?: string;
+      providerZone?: string;
+      providerInstance?: string;
+      providerDeviceId?: string;
+      providerEmail?: string;
+      providerChannel?: number;
+      providerApiUrl?: string;
+      providerCredentials?: string;
     };
     const cleanName = String(name ?? "")
       .trim()
       .slice(0, NAME_MAX);
-    const cleanIp = String(ip ?? "").trim();
+    const cleanIp = provider === "host" ? String(ip ?? "").trim() : "192.0.2.1";
     const cleanMac = String(mac ?? "").trim();
     if (!cleanName || !/^[A-Za-z0-9.:-]+$/.test(cleanIp)) {
       return res.status(400).json({ error: "Enter a name and an address" });
     }
-    if (!isValidMac(cleanMac)) {
+    if (provider === "host" && !isValidMac(cleanMac)) {
       return res.status(400).json({ error: "Invalid MAC address" });
+    }
+    if (!["host", "gcp", "meross"].includes(provider)) {
+      return res.status(400).json({ error: "Invalid power provider" });
+    }
+    if (typeof providerCredentials !== "string") {
+      return res.status(400).json({ error: "Cloud credentials must be text" });
+    }
+    if (providerCredentials.length > 16_000) {
+      return res.status(400).json({ error: "Cloud credentials are too large" });
+    }
+    if (provider === "gcp" && !validateServiceAccount(providerCredentials)) {
+      return res
+        .status(400)
+        .json({ error: "Invalid Google service-account key" });
+    }
+    if (
+      provider === "gcp" &&
+      (!providerProject || !providerZone || !providerInstance)
+    ) {
+      return res
+        .status(400)
+        .json({ error: "Enter a Google project, zone, and instance" });
+    }
+    if (
+      provider === "gcp" &&
+      (String(providerProject).length > 255 ||
+        String(providerZone).length > 120 ||
+        String(providerInstance).length > 120)
+    ) {
+      return res
+        .status(400)
+        .json({ error: "Google Cloud identifiers are too long" });
+    }
+    let savedProviderEmail = providerEmail;
+    if (provider === "meross") {
+      let merossCredentials: { email?: string; password?: string };
+      try {
+        merossCredentials = JSON.parse(
+          providerCredentials,
+        ) as typeof merossCredentials;
+      } catch {
+        return res.status(400).json({ error: "Invalid Meross credentials" });
+      }
+      if (
+        !merossCredentials.email ||
+        !merossCredentials.password ||
+        !String(providerDeviceId).trim()
+      ) {
+        return res.status(400).json({
+          error: "Enter Meross credentials and a device name or UUID",
+        });
+      }
+      savedProviderEmail = merossCredentials.email;
+      if (
+        String(providerEmail).length > 255 ||
+        merossCredentials.email.length > 255 ||
+        String(providerDeviceId).length > 255 ||
+        !Number.isInteger(providerChannel) ||
+        providerChannel < 0 ||
+        providerChannel > 32
+      ) {
+        return res.status(400).json({ error: "Invalid Meross configuration" });
+      }
+      if (providerApiUrl && !isMerossApiUrl(providerApiUrl)) {
+        return res
+          .status(400)
+          .json({ error: "The Meross API URL must use HTTPS" });
+      }
     }
     if (!(await ctx.rbac.has("hosts.create"))) {
       return res.status(403).json({ error: "You can't add hosts" });
     }
-    if (relayId && !(await allowed("connect", relayId))) {
+    if (
+      provider === "host" &&
+      relayId &&
+      !(await allowed("connect", relayId))
+    ) {
       return res.status(403).json({ error: "You can't use that relay host" });
     }
     await ctx.hosts.folders
@@ -364,6 +489,17 @@ export function registerWakeOnLanRoutes(
     });
     await store.save(host.id, {
       lanIp: cleanIp,
+      provider,
+      providerProject: String(providerProject),
+      providerZone: String(providerZone),
+      providerInstance: String(providerInstance),
+      providerDeviceId: String(providerDeviceId),
+      providerEmail: savedProviderEmail,
+      providerChannel,
+      providerApiUrl: String(providerApiUrl),
+      providerCredentialsSealed: providerCredentials
+        ? await ctx.secrets.seal(providerCredentials)
+        : null,
       wakeFrom: relayId ?? null,
       statusFrom: relayId ?? null,
       updatedBy: ctx.currentActor() as string,

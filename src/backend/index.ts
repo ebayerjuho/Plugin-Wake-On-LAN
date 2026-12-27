@@ -12,6 +12,7 @@ import { createBmc } from "./bmc.js";
 import { createWakeOnLanService } from "./service.js";
 import { createStatusTracker, FAST_TICK_MS, TICK_MS } from "./status.js";
 import { devices } from "./tables.js";
+import { createCloudProviders } from "./providers.js";
 
 const MOVED_KEY = "enabled-saved-macs";
 
@@ -32,7 +33,8 @@ export async function activate(ctx: PluginContext) {
   const store = createDeviceStore(ctx, await ctx.db.define(devices));
   const relay = createRelay(ctx);
   const commands = createCommandRunner(ctx, relay);
-  const status = createStatusTracker(ctx, store, relay, commands);
+  const providers = createCloudProviders(ctx, store);
+  const status = createStatusTracker(ctx, store, relay, commands, providers);
   const power = createPowerManager(
     ctx,
     store,
@@ -40,6 +42,7 @@ export async function activate(ctx: PluginContext) {
     commands,
     status,
     createBmc(ctx),
+    providers,
   );
   const scheduler = createScheduler(ctx, store, power, status);
 

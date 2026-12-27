@@ -4,14 +4,29 @@ export type PowerStatus =
 export type WakeMode = "magic" | "custom";
 export type ShutdownMode = "none" | "ssh" | "custom";
 export type CommandTarget = "host" | "relay" | "server";
+export type PowerProvider = "host" | "gcp" | "meross";
+export const MEROSS_API_URLS = [
+  "https://iotx-eu.meross.com",
+  "https://iotx-us.meross.com",
+  "https://iotx-ap.meross.com",
+] as const;
 
 /** Sealed values the browser may set but never reads. */
 export interface DeviceSecrets {
   hasSecureOn: boolean;
   hasSolPassword: boolean;
+  hasProviderCredentials: boolean;
 }
 
 export interface DeviceConfig {
+  provider: PowerProvider;
+  providerProject: string;
+  providerZone: string;
+  providerInstance: string;
+  providerDeviceId: string;
+  providerEmail: string;
+  providerChannel: number;
+  providerApiUrl: string;
   lanIp: string;
   netmask: string;
   description: string;
@@ -47,6 +62,7 @@ export interface DeviceInput extends DeviceConfig {
   broadcastAddress: string;
   secureOn?: string;
   solPassword?: string;
+  providerCredentials?: string;
 }
 
 /** One card on the Power tab. */
@@ -69,6 +85,7 @@ export interface DeviceSummary {
   canShutdown: boolean;
   canSleep: boolean;
   canEdit: boolean;
+  provider: PowerProvider;
 }
 
 export interface DeviceStatus {
