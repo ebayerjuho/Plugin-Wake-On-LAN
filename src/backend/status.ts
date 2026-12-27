@@ -13,11 +13,13 @@ import {
   type DeviceStore,
 } from "./devices.js";
 import type { Relay } from "./relay.js";
+import type { CloudProviders } from "./providers.js";
 
 /** Misses in a row before a device counts as offline. */
 const MISSES_TO_OFFLINE = 2;
 const PROBE_TIMEOUT_MS = 2500;
 const SERVER_CONCURRENCY = 20;
+const CLOUD_CONCURRENCY = 4;
 const SAFE_ADDRESS = /^[A-Za-z0-9.:-]+$/;
 export const FAST_TICK_MS = 3000;
 export const TICK_MS = 10_000;
@@ -101,6 +103,7 @@ export function createStatusTracker(
   store: DeviceStore,
   relay: Relay,
   commands: CommandRunner,
+  providers?: CloudProviders,
 ): StatusTracker {
   const live = new Map<number, Live>();
   const pending = new Map<number, Pending>();
@@ -285,8 +288,36 @@ export function createStatusTracker(
 
   async function check(hosts: PowerHost[]) {
     if (hosts.length === 0) return;
-    const [found, rows] = await Promise.all([targetsOf(hosts), store.all()]);
+    const rows = await store.all();
     const rowOf = new Map(rows.map((row) => [row.hostId, row]));
+    const cloudHosts = hosts.filter((host) => {
+      const provider = rowOf.get(host.hostId)?.provider;
+      return provider !== "gcp" && provider !== "meross";
+    });
+    const cloudQueue = hosts.filter((host) => {
+      const provider = rowOf.get(host.hostId)?.provider;
+      return provider === "gcp" || provider === "meross";
+    });
+    const cloudChecks = Array.from(
+      { length: Math.min(CLOUD_CONCURRENCY, cloudQueue.length) },
+      async () => {
+        for (let host = cloudQueue.shift(); host; host = cloudQueue.shift()) {
+          const row = rowOf.get(host.hostId);
+          if (!row || !providers) continue;
+          try {
+            await apply(host.hostId, {
+              up: await providers.state(row),
+              ports: [],
+            });
+          } catch (error) {
+            ctx.log.warn(
+              `Cloud status check for ${host.hostId} failed: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      },
+    );
+    const found = await targetsOf(cloudHosts);
     const items: Item[] = found.map((target) => ({
       target,
       row: rowOf.get(target.id) ?? defaultRow(target.id),
@@ -314,7 +345,7 @@ export function createStatusTracker(
         await checkOne(item);
       }
     });
-    await Promise.all([...relays, ...workers]);
+    await Promise.all([...relays, ...workers, ...cloudChecks]);
   }
 
   async function enabledHosts(): Promise<PowerHost[]> {

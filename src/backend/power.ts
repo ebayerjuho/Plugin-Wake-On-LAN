@@ -16,20 +16,13 @@ import {
 import type { Bmc } from "./bmc.js";
 import type { Relay } from "./relay.js";
 import type { StatusTracker } from "./status.js";
+import type { CloudProviders } from "./providers.js";
+import { PowerError } from "./power-error.js";
+export { PowerError } from "./power-error.js";
 
 const SAFE_ADDRESS = /^[A-Za-z0-9.:-]+$/;
 const SSH_TIMEOUT_MS = 20_000;
 const SLEEP_TIMEOUT_MS = 10_000;
-
-/** A failure the caller should see as a 400. */
-export class PowerError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-  ) {
-    super(message);
-  }
-}
 
 export function wakeScript(packet: Buffer, address: string, port: number) {
   const data = packet.toString("base64");
@@ -84,6 +77,7 @@ export function createPowerManager(
   commands: CommandRunner,
   status: StatusTracker,
   bmc?: Bmc,
+  providers?: CloudProviders,
 ): PowerManager {
   async function hostOf(hostId: number): Promise<PluginHostSummary> {
     const host = await ctx.hosts.get(hostId);
@@ -233,6 +227,12 @@ export function createPowerManager(
     async wake(hostId, options = {}) {
       const host = await hostOf(hostId);
       const row = await store.read(hostId);
+      if (row.provider === "gcp" || row.provider === "meross") {
+        if (!providers) throw new PowerError("Cloud providers are unavailable");
+        await providers.action(row, "on");
+        await status.expect(hostId, "waking", row.wakeTimeout);
+        return;
+      }
       if (await viaBmc(host, row, "on")) {
         // The BMC powered it on, no packet needed
       } else if (row.wakeMode === "custom") {
@@ -256,6 +256,12 @@ export function createPowerManager(
     async shutdown(hostId, options = {}) {
       const host = await hostOf(hostId);
       const row = await store.read(hostId);
+      if (row.provider === "gcp" || row.provider === "meross") {
+        if (!providers) throw new PowerError("Cloud providers are unavailable");
+        await providers.action(row, "off");
+        await status.expect(hostId, "stopping", row.shutdownTimeout);
+        return;
+      }
       if (
         row.shutdownMode === "none" &&
         (await viaBmc(host, row, "graceful-shutdown"))

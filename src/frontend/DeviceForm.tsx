@@ -14,6 +14,7 @@ import {
   FormFooter,
   InlineView,
   NumberField,
+  SecretField,
   SectionCard,
   SelectField,
   SwitchRow,
@@ -29,6 +30,7 @@ import type {
   TestResult,
   WakeMode,
 } from "../shared/types";
+import { MEROSS_API_URLS } from "../shared/types";
 import {
   errorMessage,
   getDevice,
@@ -64,7 +66,9 @@ export function DeviceForm({
   const [secrets, setSecrets] = useState({
     hasSecureOn: false,
     hasSolPassword: false,
+    hasProviderCredentials: false,
   });
+  const [providerSecret, setProviderSecret] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -119,7 +123,17 @@ export function DeviceForm({
     setSaving(true);
     setError("");
     try {
-      await saveDevice(hostId, form);
+      await saveDevice(hostId, {
+        ...form,
+        providerCredentials: providerSecret
+          ? form.provider === "meross"
+            ? JSON.stringify({
+                email: form.providerEmail,
+                password: providerSecret,
+              })
+            : providerSecret
+          : undefined,
+      });
       await reloadDevices();
       setDirty(false);
       onClose();
@@ -292,6 +306,87 @@ export function DeviceForm({
               />
             </div>
           </SectionCard>
+
+          {form.provider !== "host" && (
+            <SectionCard
+              title={t("device.cloudProvider")}
+              icon={<Power className="size-3.5" />}
+            >
+              <div className="flex flex-col gap-3 py-3">
+                {form.provider === "gcp" ? (
+                  <>
+                    <TextField
+                      label={t("add.project")}
+                      value={form.providerProject}
+                      onChange={(providerProject) => set({ providerProject })}
+                    />
+                    <TextField
+                      label={t("add.zone")}
+                      value={form.providerZone}
+                      onChange={(providerZone) => set({ providerZone })}
+                    />
+                    <TextField
+                      label={t("add.instance")}
+                      value={form.providerInstance}
+                      onChange={(providerInstance) => set({ providerInstance })}
+                    />
+                    <TextAreaField
+                      label={t("add.serviceAccount")}
+                      value={providerSecret}
+                      onChange={setProviderSecret}
+                      rows={5}
+                      mono
+                      hint={
+                        secrets.hasProviderCredentials
+                          ? t("device.cloudSecretReplace")
+                          : t("device.cloudSecretRequired")
+                      }
+                    />
+                  </>
+                ) : (
+                  <>
+                    <TextField
+                      label={t("add.merossEmail")}
+                      value={form.providerEmail}
+                      onChange={() => {}}
+                      disabled
+                    />
+                    <SecretField
+                      label={t("add.merossPassword")}
+                      value={providerSecret}
+                      onChange={setProviderSecret}
+                      placeholder={
+                        secrets.hasProviderCredentials
+                          ? t("device.secretSaved")
+                          : undefined
+                      }
+                    />
+                    <TextField
+                      label={t("add.deviceIdentifier")}
+                      value={form.providerDeviceId}
+                      onChange={(providerDeviceId) => set({ providerDeviceId })}
+                    />
+                    <NumberField
+                      label={t("add.channel")}
+                      value={form.providerChannel}
+                      onChange={(providerChannel) => set({ providerChannel })}
+                      min={0}
+                      max={32}
+                    />
+                    <SelectField<string>
+                      label={t("add.merossApiUrl")}
+                      value={form.providerApiUrl}
+                      onChange={(providerApiUrl) => set({ providerApiUrl })}
+                      options={MEROSS_API_URLS.map((url) => ({
+                        value: url,
+                        label: url,
+                      }))}
+                    />
+                  </>
+                )}
+              </div>
+            </SectionCard>
+          )}
 
           <SectionCard
             title={t("device.status")}

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { generateKeyPairSync } from "node:crypto";
 import type { DeviceInput } from "../../src/shared/types.js";
 import {
   ALL_PERMISSIONS,
@@ -20,6 +21,14 @@ const MAC = "aa:bb:cc:dd:ee:ff";
 
 function input(patch: Partial<DeviceInput> = {}): DeviceInput {
   return {
+    provider: "host",
+    providerProject: "",
+    providerZone: "",
+    providerInstance: "",
+    providerDeviceId: "",
+    providerEmail: "",
+    providerChannel: 0,
+    providerApiUrl: "",
     macAddress: MAC,
     broadcastAddress: "",
     lanIp: "",
@@ -155,6 +164,54 @@ describe("routes", () => {
   });
 
   describe("saving", () => {
+    it("creates a Google Cloud entry with credentials sealed from the response", async () => {
+      server = await startServer({
+        permissions: [...ALL_PERMISSIONS, "hosts.create"],
+      });
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+      });
+      const serviceAccount = JSON.stringify({
+        client_email: "power@project.iam.gserviceaccount.com",
+        private_key: privateKey
+          .export({ type: "pkcs8", format: "pem" })
+          .toString(),
+        token_uri: "https://oauth2.googleapis.com/token",
+      });
+      const created = await server.request("POST", "/devices", {
+        body: {
+          name: "GCP test VM",
+          provider: "gcp",
+          providerProject: "project",
+          providerZone: "europe-west1-b",
+          providerInstance: "test-vm",
+          providerCredentials: serviceAccount,
+        },
+      });
+      expect(created.status).toBe(201);
+      expect(JSON.stringify(created.body)).not.toContain("private_key");
+      expect(JSON.stringify(created.body)).not.toContain("BEGIN PRIVATE KEY");
+    });
+
+    it("creates a Meross entry without returning its password", async () => {
+      server = await startServer({
+        permissions: [...ALL_PERMISSIONS, "hosts.create"],
+      });
+      const created = await server.request("POST", "/devices", {
+        body: {
+          name: "Desk plug",
+          provider: "meross",
+          providerDeviceId: "Desk plug",
+          providerCredentials: JSON.stringify({
+            email: "home@example.com",
+            password: "meross-secret",
+          }),
+        },
+      });
+      expect(created.status).toBe(201);
+      expect(JSON.stringify(created.body)).not.toContain("meross-secret");
+    });
+
     it("removes a device from Power while keeping its host", async () => {
       server = await startServer({
         hosts: [hostOf(1)],
@@ -169,6 +226,35 @@ describe("routes", () => {
         [],
       );
       expect((await server.request("GET", "/devices/1")).status).toBe(200);
+    });
+
+    it("clears cloud credentials when removing a cloud integration", async () => {
+      server = await startServer({
+        hosts: [hostOf(1)],
+        permissions: ALL_PERMISSIONS,
+      });
+      const { privateKey } = generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+      });
+      const saved = await server.request("PUT", "/devices/1", {
+        body: input({
+          provider: "gcp",
+          providerProject: "project",
+          providerZone: "zone",
+          providerInstance: "vm",
+          providerCredentials: JSON.stringify({
+            client_email: "power@project.iam.gserviceaccount.com",
+            private_key: privateKey
+              .export({ type: "pkcs8", format: "pem" })
+              .toString(),
+          }),
+        }),
+      });
+      expect(saved.status).toBe(200);
+      expect((await server.request("DELETE", "/devices/1")).status).toBe(204);
+      const detail = await server.request("GET", "/devices/1");
+      expect(detail.body.summary.provider).toBe("host");
+      expect(detail.body.secrets.hasProviderCredentials).toBe(false);
     });
 
     it("lists a device once it is saved, without its passwords", async () => {
@@ -193,11 +279,11 @@ describe("routes", () => {
         canWake: true,
         canShutdown: false,
       });
-
       const detail = await server.request("GET", "/devices/1");
       expect(detail.body.secrets).toEqual({
         hasSecureOn: true,
         hasSolPassword: true,
+        hasProviderCredentials: false,
       });
       expect(detail.body.config.ports).toBe("22,80");
       const raw = JSON.stringify(detail.body);

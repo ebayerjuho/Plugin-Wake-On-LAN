@@ -64,6 +64,15 @@ export const addDevice = async (input: {
   ip: string;
   mac: string;
   relayId: number | null;
+  provider?: "host" | "gcp" | "meross";
+  providerProject?: string;
+  providerZone?: string;
+  providerInstance?: string;
+  providerDeviceId?: string;
+  providerEmail?: string;
+  providerChannel?: number;
+  providerApiUrl?: string;
+  providerCredentials?: string;
 }) => (await api().post<{ hostId: number }>("/devices", input)).data;
 
 export type PowerAction = "wake" | "shutdown" | "sleep";

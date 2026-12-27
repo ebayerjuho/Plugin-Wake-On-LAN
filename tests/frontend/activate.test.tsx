@@ -40,6 +40,7 @@ function device(patch: Partial<DeviceSummary> = {}): DeviceSummary {
     canShutdown: false,
     canSleep: false,
     canEdit: true,
+    provider: "host",
     ...patch,
   };
 }

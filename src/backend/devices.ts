@@ -5,9 +5,11 @@ import type {
   DeviceConfig,
   DeviceInput,
   PowerStatus,
+  PowerProvider,
   ShutdownMode,
   WakeMode,
 } from "../shared/types.js";
+import { MEROSS_API_URLS } from "../shared/types.js";
 import { isValidCron } from "./cron.js";
 import {
   isValidBroadcastAddress,
@@ -27,6 +29,15 @@ const MAX_COMMAND = 4000;
 
 export interface DeviceRow {
   hostId: number;
+  provider: string;
+  providerProject: string;
+  providerZone: string;
+  providerInstance: string;
+  providerDeviceId: string;
+  providerEmail: string;
+  providerChannel: number;
+  providerApiUrl: string;
+  providerCredentialsSealed: string | null;
   lanIp: string;
   netmask: string;
   description: string | null;
@@ -68,6 +79,15 @@ export interface DeviceRow {
 export function defaultRow(hostId: number): DeviceRow {
   return {
     hostId,
+    provider: "host",
+    providerProject: "",
+    providerZone: "",
+    providerInstance: "",
+    providerDeviceId: "",
+    providerEmail: "",
+    providerChannel: 0,
+    providerApiUrl: "",
+    providerCredentialsSealed: null,
     lanIp: "",
     netmask: "",
     description: null,
@@ -167,6 +187,14 @@ export async function toConfig(
   row: DeviceRow,
 ): Promise<DeviceConfig> {
   return {
+    provider: row.provider as PowerProvider,
+    providerProject: row.providerProject,
+    providerZone: row.providerZone,
+    providerInstance: row.providerInstance,
+    providerDeviceId: row.providerDeviceId,
+    providerEmail: row.providerEmail,
+    providerChannel: row.providerChannel,
+    providerApiUrl: row.providerApiUrl,
     lanIp: row.lanIp,
     netmask: row.netmask,
     description: row.description ?? "",
@@ -226,6 +254,57 @@ function validLink(url: string): boolean {
 /** The first problem with a save, or null. */
 export function validateInput(input: DeviceInput): string | null {
   if (typeof input !== "object" || input === null) return "Invalid device";
+  const provider = input.provider ?? "host";
+  if (!["host", "gcp", "meross"].includes(provider)) {
+    return "Invalid power provider";
+  }
+  if (provider === "gcp") {
+    if (
+      !String(input.providerProject ?? "").trim() ||
+      !String(input.providerZone ?? "").trim() ||
+      !String(input.providerInstance ?? "").trim()
+    ) {
+      return "Enter a Google Cloud project, zone, and instance";
+    }
+    if (
+      String(input.providerProject ?? "").length > 255 ||
+      String(input.providerZone ?? "").length > 120 ||
+      String(input.providerInstance ?? "").length > 120
+    ) {
+      return "Google Cloud identifiers are too long";
+    }
+    if (
+      input.providerCredentials &&
+      input.providerCredentials.length > 16_000
+    ) {
+      return "The service account key is too large";
+    }
+  }
+  if (provider === "meross") {
+    if (!String(input.providerDeviceId ?? "").trim())
+      return "Select a Meross device";
+    if (String(input.providerCredentials ?? "").length > 4000) {
+      return "Meross credentials are too large";
+    }
+    if (
+      !Number.isInteger(input.providerChannel ?? 0) ||
+      (input.providerChannel ?? 0) < 0 ||
+      (input.providerChannel ?? 0) > 32
+    ) {
+      return "Invalid Meross channel";
+    }
+    if (String(input.providerDeviceId ?? "").length > 255) {
+      return "Meross device identifier is too long";
+    }
+    if (
+      input.providerApiUrl &&
+      !MEROSS_API_URLS.includes(
+        input.providerApiUrl as (typeof MEROSS_API_URLS)[number],
+      )
+    ) {
+      return "The Meross API URL must use HTTPS";
+    }
+  }
   const mac = String(input.macAddress ?? "").trim();
   if (mac && !isValidMac(mac)) return "Invalid MAC address";
   const broadcast = String(input.broadcastAddress ?? "").trim();
@@ -316,6 +395,14 @@ export async function toPatch(
   userId: string,
 ): Promise<Partial<DeviceRow>> {
   const patch: Partial<DeviceRow> = {
+    provider: input.provider ?? "host",
+    providerProject: String(input.providerProject ?? "").trim(),
+    providerZone: String(input.providerZone ?? "").trim(),
+    providerInstance: String(input.providerInstance ?? "").trim(),
+    providerDeviceId: String(input.providerDeviceId ?? "").trim(),
+    providerEmail: String(input.providerEmail ?? "").trim(),
+    providerChannel: input.providerChannel ?? 0,
+    providerApiUrl: String(input.providerApiUrl ?? "").trim(),
     lanIp: input.lanIp.trim(),
     netmask: input.netmask.trim(),
     description: input.description.trim() || null,
@@ -346,6 +433,11 @@ export async function toPatch(
   };
   if (input.secureOn !== undefined) {
     patch.secureOnSealed = await seal(ctx, input.secureOn);
+  }
+  if (input.providerCredentials !== undefined) {
+    patch.providerCredentialsSealed = input.providerCredentials
+      ? await ctx.secrets.seal(input.providerCredentials)
+      : null;
   }
   if (input.solPassword !== undefined) {
     patch.solPasswordSealed = input.solPassword
